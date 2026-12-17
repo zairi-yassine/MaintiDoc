@@ -1,0 +1,12 @@
+services:
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: maintidoc-qdrant
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    volumes:
+      - maintidoc_qdrant_data:/qdrant/storage
+
+volumes:
+  maintidoc_qdrant_data:
