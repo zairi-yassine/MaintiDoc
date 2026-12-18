@@ -8,9 +8,12 @@ authors = [
 ]
 requires-python = ">=3.13"
 dependencies = [
+    "llama-index-embeddings-huggingface>=0.9.0",
     "llama-index-vector-stores-qdrant>=0.11.0",
+    "ollama>=0.6.5",
     "pymupdf>=2.2",
     "qdrant-client>=1.20.0",
+    "sentence-transformers>=6.3.0",
     "streamlit>=1.68.0",
 ]
 

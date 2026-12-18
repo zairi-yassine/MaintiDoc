@@ -12,6 +12,19 @@ import pandas as pd
 import pymupdf
 import streamlit as st
 from PIL import Image
+from maintidoc.qdrant_store import (
+    TEXT_COLLECTION,
+    TEXT_VECTOR_SIZE,
+    count_document_points,
+    ensure_collections,
+    get_client,
+    make_point,
+    make_point_id,
+    search_points,
+    upsert_points,
+    IMAGE_COLLECTION,
+    IMAGE_VECTOR_SIZE,
+)
 
 APP_DIR = Path(__file__).resolve().parent
 DATA_DIR = APP_DIR / 'data'
@@ -78,16 +91,93 @@ def parse_pdf(data: bytes, source: str):
     return texts, tables, images
 
 
-@st.cache_resource(show_spinner='Chargement des embeddings BGE-M3 et de LlamaIndex…')
-def make_text_index(content_hash: str, text_as_json: str):
-    from llama_index.core import Document, VectorStoreIndex
+@st.cache_resource(show_spinner='Chargement de BGE-M3…')
+def get_text_embedding_model():
     from llama_index.embeddings.huggingface import HuggingFaceEmbedding
-    docs = json.loads(text_as_json)
-    emb = HuggingFaceEmbedding(model_name='BAAI/bge-m3', device='cpu')
-    nodes = [Document(text=d['text'], metadata={'evidence_id': d['id'], 'page': d['page'],
-                                                'type': d['type']}) for d in docs]
-    index = VectorStoreIndex.from_documents(nodes, embed_model=emb)
-    return index, emb
+    return HuggingFaceEmbedding(model_name='BAAI/bge-m3', device='cpu')
+
+
+def index_text_records(records, document_sha: str):
+    client = get_client()
+    ensure_collections(client)
+
+    existing = count_document_points(client, TEXT_COLLECTION, document_sha)
+    if existing:
+        return existing, False
+
+    from llama_index.core import Document
+    from llama_index.core.node_parser import SentenceSplitter
+    from llama_index.core.schema import MetadataMode
+
+    documents = [
+        Document(
+            text=record['text'],
+            metadata={
+                'evidence_id': record['id'],
+                'document': record['document'],
+                'document_sha': document_sha,
+                'page': record['page'],
+                'type': record['type'],
+            },
+        )
+        for record in records
+    ]
+
+    splitter = SentenceSplitter(chunk_size=1024, chunk_overlap=20)
+    nodes = splitter.get_nodes_from_documents(documents)
+    texts = [node.get_content(metadata_mode=MetadataMode.NONE) for node in nodes]
+
+    embedding_model = get_text_embedding_model()
+    vectors = embedding_model.get_text_embedding_batch(texts, show_progress=False)
+
+    chunk_counts = {}
+    points = []
+    for node, text, vector in zip(nodes, texts, vectors, strict=True):
+        if len(vector) != TEXT_VECTOR_SIZE:
+            raise ValueError(
+                f'BGE-M3 vector size {len(vector)}, expected {TEXT_VECTOR_SIZE}'
+            )
+
+        metadata = node.metadata
+        evidence_id = metadata['evidence_id']
+        chunk_index = chunk_counts.get(evidence_id, 0)
+        chunk_counts[evidence_id] = chunk_index + 1
+
+        payload = {
+            **metadata,
+            'chunk_index': chunk_index,
+            'text': text,
+            'embedding_model': 'BAAI/bge-m3',
+        }
+        points.append(
+            make_point(
+                make_point_id(document_sha, evidence_id, chunk_index),
+                vector,
+                payload,
+            )
+        )
+
+    upsert_points(client, TEXT_COLLECTION, points)
+    return len(points), True
+
+
+def text_search(query: str, document_sha: str, top_k=8):
+    embedding_model = get_text_embedding_model()
+    vector = embedding_model.get_query_embedding(query)
+    hits = search_points(
+        get_client(), TEXT_COLLECTION, vector, document_sha, top_k
+    )
+
+    return [
+        {
+            'id': hit.payload.get('evidence_id'),
+            'page': int(hit.payload.get('page', 0)),
+            'rank': rank,
+            'score': float(hit.score),
+            'type': hit.payload.get('type'),
+        }
+        for rank, hit in enumerate(hits, 1)
+    ]
 
 
 @st.cache_resource(show_spinner='Chargement de CLIP…')
@@ -97,32 +187,85 @@ def get_clip():
 
 
 @st.cache_data(show_spinner='Calcul des embeddings visuels…')
-def make_visual_vectors(digest: str, image_bytes: tuple[bytes, ...]):
+def index_image_records(records, document_sha: str):
+    if not records:
+        return 0, False
+
+    client = get_client()
+    ensure_collections(client)
+
+    existing = count_document_points(client, IMAGE_COLLECTION, document_sha)
+    if existing:
+        return existing, False
+
     clip = get_clip()
-    ims = [Image.open(io.BytesIO(v)).convert('RGB') for v in image_bytes]
-    return np.asarray(clip.encode(ims, normalize_embeddings=True, show_progress_bar=False), dtype=np.float32)
+    pil_images = [
+        Image.open(io.BytesIO(record['bytes'])).convert('RGB')
+        for record in records
+    ]
+    vectors = np.asarray(
+        clip.encode(
+            pil_images,
+            normalize_embeddings=True,
+            show_progress_bar=False,
+        ),
+        dtype=np.float32,
+    )
+
+    points = []
+    for record, vector in zip(records, vectors, strict=True):
+        if len(vector) != IMAGE_VECTOR_SIZE:
+            raise ValueError(
+                f'CLIP vector size {len(vector)}, expected {IMAGE_VECTOR_SIZE}'
+            )
+
+        payload = {
+            'evidence_id': record['id'],
+            'document': record['document'],
+            'document_sha': document_sha,
+            'page': record['page'],
+            'type': 'image',
+            'width': record['width'],
+            'height': record['height'],
+            'embedding_model': 'sentence-transformers/clip-ViT-B-32',
+        }
+        points.append(
+            make_point(
+                make_point_id(document_sha, record['id']),
+                vector.tolist(),
+                payload,
+            )
+        )
+
+    upsert_points(client, IMAGE_COLLECTION, points)
+    return len(points), True
 
 
-def text_search(query: str, index, top_k=8):
-    retriever = index.as_retriever(similarity_top_k=top_k)
-    hits = []
-    for rank, h in enumerate(retriever.retrieve(query), 1):
-        m = h.node.metadata
-        hits.append({'id': m.get('evidence_id'), 'page': int(m.get('page', 0)),
-                     'rank': rank, 'score': float(h.score or 0), 'type': m.get('type')})
-    return hits
-
-
-def image_search(query: str, images, visual_vectors, top_k=6):
-    if not images:
-        return []
+def image_search(query: str, document_sha: str, top_k=6):
     clip = get_clip()
-    # CLIP ViT-B/32 fonctionne généralement mieux avec une requête visuelle en anglais.
-    q = np.asarray(clip.encode([query], normalize_embeddings=True), dtype=np.float32)[0]
-    scores = visual_vectors @ q
-    order = np.argsort(-scores)[:top_k]
-    return [{'id': images[i]['id'], 'page': images[i]['page'], 'rank': rank,
-             'score': float(scores[i]), 'type': 'image'} for rank, i in enumerate(order, 1)]
+    vector = np.asarray(
+        clip.encode([query], normalize_embeddings=True),
+        dtype=np.float32,
+    )[0]
+
+    hits = search_points(
+        get_client(),
+        IMAGE_COLLECTION,
+        vector.tolist(),
+        document_sha,
+        top_k,
+    )
+
+    return [
+        {
+            'id': hit.payload.get('evidence_id'),
+            'page': int(hit.payload.get('page', 0)),
+            'rank': rank,
+            'score': float(hit.score),
+            'type': 'image',
+        }
+        for rank, hit in enumerate(hits, 1)
+    ]
 
 
 def fuse_rrf(text_hits, visual_hits, k=60):
@@ -246,12 +389,19 @@ if st.button('Indexer et rechercher', type='primary'):
         st.warning('Entrez une question.'); st.stop()
     try:
         text_index_records = [*texts, *tables]
-        index_input = json.dumps([{k:v for k,v in d.items() if k in ('id','page','type','text')} for d in text_index_records], ensure_ascii=False)
-        index, _ = make_text_index(pdf_hash, index_input)
-        t_hits = text_search(question, index)
+        text_points, created = index_text_records(text_index_records, pdf_hash)
+        st.caption(
+            f"Qdrant texte : {text_points} points "
+            f"({'indexés maintenant' if created else 'déjà présents, réutilisés'})"
+        )
+        t_hits = text_search(question, pdf_hash)
         if images:
-            matrix = make_visual_vectors(pdf_hash, tuple(x['bytes'] for x in images))
-            v_hits = image_search(visual_query, images, matrix)
+            image_points, images_created = index_image_records(images, pdf_hash)
+            st.caption(
+                f"Qdrant images : {image_points} points "
+                f"({'indexés maintenant' if images_created else 'déjà présents, réutilisés'})"
+            )
+            v_hits = image_search(visual_query, pdf_hash)
         else:
             v_hits = []
         merged = fuse_rrf(t_hits, v_hits)[:top_pages]
