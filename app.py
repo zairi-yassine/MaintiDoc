@@ -44,6 +44,23 @@ def compact(text: str, n=1200):
     return re.sub(r'\s+', ' ', text).strip()[:n]
 
 
+QUESTION_BANK_HEADING = "7. Jeu de questions pour le RAG multimodal"
+QUESTION_BANK_HEADER = ["id", "question", "source attendue"]
+TEXT_CORPUS_VERSION = "no-question-bank-v1"
+
+
+def remove_question_bank_section(text: str) -> str:
+    return text.split(QUESTION_BANK_HEADING, 1)[0].strip()
+
+
+def is_question_bank_table(rows) -> bool:
+    if not rows:
+        return False
+    header = [str(cell or "").strip().lower() for cell in rows[0]]
+    return header == QUESTION_BANK_HEADER
+
+
+
 @st.cache_data(show_spinner='Extraction du PDF en cours…')
 def parse_pdf(data: bytes, source: str):
     doc = pymupdf.open(stream=data, filetype='pdf')
@@ -51,7 +68,8 @@ def parse_pdf(data: bytes, source: str):
     texts, tables, images = [], [], []
     for page_index, page in enumerate(doc):
         p = page_index + 1
-        text = page.get_text('text', sort=True).strip()
+        text = remove_question_bank_section(
+    page.get_text('text', sort=True).strip())
         if text:
             texts.append({'id': f'P{p:02d}-TEXT', 'page': p, 'type': 'texte', 'text': text,
                           'document': source, 'sha': digest})
@@ -60,7 +78,7 @@ def parse_pdf(data: bytes, source: str):
             for j, table in enumerate(found.tables, 1):
                 rows = table.extract()
                 clean = [[str(v or '').strip() for v in row] for row in rows]
-                if not clean:
+                if is_question_bank_table(clean):
                     continue
                 record = {'id': f'P{p:02d}-TAB{j:02d}', 'page': p, 'type': 'tableau',
                           'text': '\n'.join(' | '.join(r) for r in clean), 'rows': clean,
@@ -101,7 +119,13 @@ def index_text_records(records, document_sha: str):
     client = get_client()
     ensure_collections(client)
 
-    existing = count_document_points(client, TEXT_COLLECTION, document_sha)
+    existing = count_document_points(
+    client,
+    TEXT_COLLECTION,
+    document_sha,
+    TEXT_CORPUS_VERSION,
+    )
+
     if existing:
         return existing, False
 
@@ -116,6 +140,7 @@ def index_text_records(records, document_sha: str):
                 'evidence_id': record['id'],
                 'document': record['document'],
                 'document_sha': document_sha,
+                'corpus_version': TEXT_CORPUS_VERSION,
                 'page': record['page'],
                 'type': record['type'],
             },
@@ -165,7 +190,12 @@ def text_search(query: str, document_sha: str, top_k=8):
     embedding_model = get_text_embedding_model()
     vector = embedding_model.get_query_embedding(query)
     hits = search_points(
-        get_client(), TEXT_COLLECTION, vector, document_sha, top_k
+    get_client(),
+    TEXT_COLLECTION,
+    vector,
+    document_sha,
+    top_k,
+    TEXT_CORPUS_VERSION,
     )
 
     return [
@@ -283,6 +313,58 @@ def fuse_rrf(text_hits, visual_hits, k=60):
             contributors.setdefault(p, []).append(source)
     return [{'page': p, 'rrf': s, 'sources': sorted(set(contributors[p]))}
             for p, s in sorted(totals.items(), key=lambda x: -x[1])]
+
+RERANKER_MODEL = "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"
+
+
+@st.cache_resource(show_spinner="Chargement du reranker…")
+def get_reranker():
+    from sentence_transformers import CrossEncoder
+
+    return CrossEncoder(RERANKER_MODEL, device="cpu")
+
+
+def page_text_for_rerank(page, texts, tables, max_chars=2400):
+    parts = []
+
+    for record in [*texts, *tables]:
+        if record["page"] == page and record.get("text"):
+            parts.append(record["text"].strip())
+
+    return compact("\n\n".join(parts), max_chars)
+
+
+def rerank_pages(question, candidates, texts, tables):
+    if not candidates:
+        return []
+
+    page_texts = [
+        page_text_for_rerank(candidate["page"], texts, tables)
+        for candidate in candidates
+    ]
+
+    pairs = [
+        (question, page_text)
+        for page_text in page_texts
+        if page_text
+    ]
+    scores = iter(get_reranker().predict(pairs)) if pairs else iter([])
+
+    reranked = []
+    for candidate, page_text in zip(candidates, page_texts):
+        item = dict(candidate)
+        item["rerank"] = float(next(scores)) if page_text else None
+        reranked.append(item)
+
+    return sorted(
+        reranked,
+        key=lambda item: (
+            item["rerank"] is not None,
+            item["rerank"] if item["rerank"] is not None else item["rrf"],
+        ),
+        reverse=True,
+    )
+
 
 
 def build_context(pages, text_records, table_records, image_records, max_images=1, max_chars=8500):
@@ -406,16 +488,28 @@ if st.button('Indexer et rechercher', type='primary'):
             v_hits = image_search(visual_query, pdf_hash)
         else:
             v_hits = []
-        merged = fuse_rrf(t_hits, v_hits)[:top_pages]
+        candidates = fuse_rrf(t_hits, v_hits)[:8]
+        try:
+            merged = rerank_pages(question, candidates, texts, tables)[:top_pages]
+            rerank_status = "Reranker appliqué après RRF."
+        except Exception as rerank_error:
+            merged = candidates[:top_pages]
+            rerank_status = (
+                "Reranker indisponible ; classement RRF conservé : "
+                f"{type(rerank_error).__name__}: {rerank_error}"
+            )
         evidence, selected_images = build_context(merged, texts, tables, images, max_images=max_images)
         st.session_state['search'] = {'hash':pdf_hash, 'question':question, 'merged':merged,
-                                     'evidence':evidence, 'images':selected_images}
+                                    'rerank_status':rerank_status,
+                                    'evidence':evidence, 'images':selected_images}
     except Exception as ex:
         st.error(f'Erreur d’indexation / recherche : {type(ex).__name__}: {ex}')
 
 state = st.session_state.get('search')
 if state and state['hash'] == pdf_hash:
-    st.subheader('Pages récupérées (RRF)')
+    st.subheader('Pages récupérées (RRF + reranker)')
+    if state.get('rerank_status'):
+        st.caption(state['rerank_status'])
     st.dataframe(pd.DataFrame(state['merged']), hide_index=True)
     with st.expander('Preuves retenues', expanded=True):
         for e in state['evidence']:

@@ -68,15 +68,26 @@ def make_point(point_id: str, vector: list[float], payload: dict) -> models.Poin
 3lach? Ila Qdrant fih jouj manuels,
 ma bghinach résultats dyal manuel akhor ydkhlou f recherche dyal had manuel.
 must ma3naha: had condition obligatoire."""
-def document_filter(document_sha: str) -> models.Filter:
-    return models.Filter(
-        must=[
+def document_filter(
+    document_sha: str,
+    corpus_version: str | None = None,
+) -> models.Filter:
+    conditions = [
+        models.FieldCondition(
+            key="document_sha",
+            match=models.MatchValue(value=document_sha),
+        )
+    ]
+
+    if corpus_version is not None:
+        conditions.append(
             models.FieldCondition(
-                key="document_sha",
-                match=models.MatchValue(value=document_sha),
+                key="corpus_version",
+                match=models.MatchValue(value=corpus_version),
             )
-        ]
-    )
+        )
+
+    return models.Filter(must=conditions)
 
 
 
@@ -85,14 +96,16 @@ Ch7al men point 3ndek deja dyal had PDF f had collection?
 Ila rajja3 0: PDF mazal ma t’indexach, khassna n7asbo embeddings w ndiru upsert.
 Ila rajja3 b7al 42: PDF deja m’indexé, ma n3awdouch embeddings."""
 def count_document_points(
-    client: QdrantClient, collection_name: str, document_sha: str
+    client: QdrantClient,
+    collection_name: str,
+    document_sha: str,
+    corpus_version: str | None = None,
 ) -> int:
     return client.count(
         collection_name=collection_name,
-        count_filter=document_filter(document_sha),
+        count_filter=document_filter(document_sha, corpus_version),
         exact=True,
     ).count
-
 
 
 """Hadi hiya li katsifet points l Qdrant
@@ -125,11 +138,12 @@ def search_points(
     vector: list[float],
     document_sha: str,
     limit: int,
+    corpus_version: str | None = None,
 ):
     return client.query_points(
         collection_name=collection_name,
         query=vector,
-        query_filter=document_filter(document_sha),
+        query_filter=document_filter(document_sha, corpus_version),
         limit=limit,
         with_payload=True,
     ).points
