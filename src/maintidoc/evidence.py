@@ -1,28 +1,40 @@
-"""Construction du paquet de preuves.
+"""Je prépare les preuves montrées au technicien puis envoyées au VLM."""
 
-Je rassemble les extraits et les images des pages retenues, avec leurs
-identifiants et leurs pages, avant l'appel au modèle de génération.
-"""
+from langchain_core.documents import Document
 
 
-def build_context(pages, text_records, table_records, image_records, max_images=1, max_chars=8500):
-    page_ids = [p['page'] for p in pages]
-    evidence = []
-    used_chars = 0
-    for p in page_ids:
-        for d in [*text_records, *table_records]:
-            if d['page'] != p or used_chars >= max_chars:
+def build_evidence(pages, documents: list[Document], images, max_images=1, max_chars=8500):
+    evidence, used_chars = [], 0
+    for page_item in pages:
+        page = page_item["page"]
+        for document in documents:
+            if document.metadata.get("page") != page or used_chars >= max_chars:
                 continue
-            excerpt = d['text'][:min(2700, max_chars-used_chars)]
+            excerpt = document.page_content[: min(2700, max_chars - used_chars)]
             if not excerpt:
                 continue
-            evidence.append({'id': d['id'], 'page': p, 'type': d['type'], 'content': excerpt})
+            evidence.append(
+                {
+                    "id": document.metadata["evidence_id"],
+                    "page": page,
+                    "type": document.metadata["type"],
+                    "content": excerpt,
+                }
+            )
             used_chars += len(excerpt)
+
     chosen_images = []
-    for p in page_ids:
-        for d in image_records:
-            if d['page'] == p and len(chosen_images) < max_images:
-                chosen_images.append(d)
-                evidence.append({'id': d['id'], 'page': p, 'type': 'image',
-                                 'content': f'Image originale (dimensions {d["width"]}×{d["height"]}).'})
+    for page_item in pages:
+        page = page_item["page"]
+        for image in images:
+            if image["page"] == page and len(chosen_images) < max_images:
+                chosen_images.append(image)
+                evidence.append(
+                    {
+                        "id": image["id"],
+                        "page": page,
+                        "type": "image",
+                        "content": f"Image originale (dimensions {image['width']}×{image['height']}).",
+                    }
+                )
     return evidence, chosen_images

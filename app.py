@@ -11,17 +11,9 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from maintidoc.evidence import build_context
-from maintidoc.extraction import parse_pdf, sha256
-from maintidoc.generation import call_vlm, validate_citations
-from maintidoc.reranking import rerank_pages
-from maintidoc.retrieval import (
-    fuse_rrf,
-    image_search,
-    index_image_records,
-    index_text_records,
-    text_search,
-)
+from maintidoc.documents import load_pdf_documents, sha256
+from maintidoc.graph import build_answer_graph, build_search_graph
+from maintidoc.vectorstores import index_image_records, index_text_documents
 
 APP_DIR = Path(__file__).resolve().parent
 DATA_DIR = APP_DIR / 'data'
@@ -30,7 +22,7 @@ DEFAULT_PDF = APP_DIR / 'Manuel_Maintenance_SAN_Projet_Integrateur.pdf'
 
 st.set_page_config(page_title='MaintiDoc | SAN', page_icon='🗂️', layout='wide')
 st.title('MaintiDoc · Assistant documentaire SAN')
-st.caption('Prototype pédagogique : extraction PDF, RAG texte + images, fusion RRF et génération locale via Ollama. Aucune action sur des équipements.')
+st.caption('Prototype pédagogique : chaîne RAG LangChain, orchestration LangGraph, RRF, reranking et génération locale via Ollama. Aucune action sur des équipements.')
 
 
 with st.sidebar:
@@ -66,11 +58,13 @@ else:
     st.stop()
 
 pdf_hash = sha256(pdf_data)
-texts, tables, images = parse_pdf(pdf_data, pdf_name)
+documents, images = load_pdf_documents(pdf_data, pdf_name)
+texts = [d for d in documents if d.metadata['type'] == 'texte']
+tables = [d for d in documents if d.metadata['type'] == 'tableau']
 with st.expander('Inventaire des éléments extraits', expanded=False):
     a,b,c = st.columns(3)
     a.metric('Pages avec texte', len(texts)); b.metric('Tableaux', len(tables)); c.metric('Images intégrées', len(images))
-    st.dataframe(pd.DataFrame([{'page': x['page'], 'id': x['id'], 'type': x['type']} for x in [*texts,*tables,*images]]), hide_index=True)
+    st.dataframe(pd.DataFrame([{'page': d.metadata['page'], 'id': d.metadata['evidence_id'], 'type': d.metadata['type']} for d in documents] + [{'page': x['page'], 'id': x['id'], 'type': x['type']} for x in images]), hide_index=True)
     if images:
         img_sel = st.selectbox('Examiner une image extraite', list(range(len(images))), format_func=lambda i: f"{images[i]['id']} · page {images[i]['page']}")
         st.image(images[img_sel]['bytes'], caption=images[img_sel]['id'], width=650)
@@ -86,36 +80,29 @@ if st.button('Indexer et rechercher', type='primary'):
     if not question.strip():
         st.warning('Entrez une question.'); st.stop()
     try:
-        text_index_records = [*texts, *tables]
-        text_points, created = index_text_records(text_index_records, pdf_hash)
+        text_points, created = index_text_documents(documents, pdf_hash)
         st.caption(
-            f"Qdrant texte : {text_points} points "
+            f"Qdrant texte LangChain : {text_points} points "
             f"({'indexés maintenant' if created else 'déjà présents, réutilisés'})"
         )
-        t_hits = text_search(question, pdf_hash)
         if images:
             image_points, images_created = index_image_records(images, pdf_hash)
             st.caption(
-                f"Qdrant images : {image_points} points "
+                f"Qdrant images LangChain : {image_points} points "
                 f"({'indexés maintenant' if images_created else 'déjà présents, réutilisés'})"
             )
-            v_hits = image_search(visual_query, pdf_hash)
-        else:
-            v_hits = []
-        candidates = fuse_rrf(t_hits, v_hits)[:8]
-        try:
-            merged = rerank_pages(question, candidates, texts, tables)[:top_pages]
-            rerank_status = "Reranker appliqué après RRF."
-        except Exception as rerank_error:
-            merged = candidates[:top_pages]
-            rerank_status = (
-                "Reranker indisponible ; classement RRF conservé : "
-                f"{type(rerank_error).__name__}: {rerank_error}"
-            )
-        evidence, selected_images = build_context(merged, texts, tables, images, max_images=max_images)
-        st.session_state['search'] = {'hash':pdf_hash, 'question':question, 'merged':merged,
-                                    'rerank_status':rerank_status,
-                                    'evidence':evidence, 'images':selected_images}
+        result = build_search_graph().invoke({
+            'question': question,
+            'visual_query': visual_query,
+            'document_sha': pdf_hash,
+            'documents': documents,
+            'images': images,
+            'top_pages': top_pages,
+            'max_images': max_images,
+        })
+        st.session_state['search'] = {'hash':pdf_hash, 'question':question, 'merged':result['merged'],
+                                    'rerank_status':result['rerank_status'],
+                                    'evidence':result['evidence'], 'images':result['selected_images']}
     except Exception as ex:
         st.error(f'Erreur d’indexation / recherche : {type(ex).__name__}: {ex}')
 
@@ -135,13 +122,16 @@ if state and state['hash'] == pdf_hash:
     if st.button('Générer la réponse avec Qwen2.5-VL 7B'):
         try:
             with st.spinner('Inférence locale Ollama…'):
-                raw = call_vlm(state['question'], state['evidence'], state['images'], model_name, ctx, 700)
+                answer_state = build_answer_graph().invoke({'question': state['question'], 'evidence': state['evidence'], 'images': state['images'], 'model': model_name, 'num_ctx': ctx, 'num_predict': 700})
+                raw = answer_state['raw']
             try:
-                parsed = json.loads(raw)
+                parsed = answer_state['parsed']
+                if not answer_state['json_valid']:
+                    raise json.JSONDecodeError('Réponse non conforme au schéma Pydantic', raw, 0)
                 st.markdown('### Réponse')
                 st.write(parsed.get('answer',''))
                 st.caption(f"Statut : {parsed.get('status','inconnu')}")
-                citations = validate_citations(parsed, state['evidence'])
+                citations = answer_state['citations']
                 if citations:
                     st.markdown('**Références annoncées**')
                     for citation, ok in citations:
