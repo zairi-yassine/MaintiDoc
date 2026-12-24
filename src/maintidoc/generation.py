@@ -54,6 +54,8 @@ PROMPT = ChatPromptTemplate.from_messages(
 def _add_images(messages, images):
     if not images:
         return messages
+    # ChatPromptTemplate retourne un ChatPromptValue, pas une liste.
+    messages = messages.to_messages()
     human = messages[-1]
     content = [{"type": "text", "text": human.content}]
     for image in images:

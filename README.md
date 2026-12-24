@@ -22,7 +22,7 @@ PDF
 → réponse Pydantic et contrôle des citations
 ```
 
-LangGraph organise la recherche et la génération dans `src/maintidoc/graph.py`. L'interface Streamlit garde deux étapes séparées : je montre d'abord les pages trouvées, puis je génère la réponse. Comme ça, on voit les preuves avant de lire la réponse du modèle.
+LangGraph organise la recherche et la génération dans `src/maintidoc/graph.py`. L'interface Streamlit a deux onglets. Dans **RAG documentaire**, je montre d'abord les pages trouvées, puis je génère la réponse avec Qwen. Comme ça, on voit les preuves avant de lire la réponse du modèle. Dans **Agent maintenance**, Mistral choisit les outils, consulte le manuel et MCP, puis demande l'approbation humaine avant de créer un ticket.
 
 J'ai aussi ajouté un agent LangGraph dans `src/maintidoc/agent.py`. Il peut appeler le RAG comme outil avec `@tool search_maintidoc`. Pour l'historique et les tickets, il passe par un serveur MCP officiel construit avec `MCPServer`, pas FastMCP.
 
@@ -47,7 +47,7 @@ uv run streamlit run app.py
 
 Je place le manuel PDF à la racine du projet avant de lancer la recherche.
 
-## Lancer la démo agent et MCP
+## Lancer l'agent dans Streamlit
 
 L'agent utilise Mistral, car le modèle Qwen2.5-VL installé dans Ollama n'a pas la capacité `tools`. Qwen reste utilisé pour la génération multimodale dans Streamlit.
 
@@ -62,6 +62,14 @@ uv run python -m maintidoc.mcp_server
 ```
 
 Terminal 2 :
+
+```powershell
+uv run streamlit run app.py
+```
+
+J'ouvre ensuite l'onglet **Agent maintenance**, je lance l'agent, puis j'approuve ou je refuse le ticket proposé. Le service `src/maintidoc/agent_service.py` relie Streamlit au graphe agent et reprend le graphe après ma décision.
+
+Je garde aussi une démo terminal :
 
 ```powershell
 uv run python demo_agent.py --skip-index
@@ -95,4 +103,4 @@ La validation des citations est structurelle : je vérifie que l'identifiant et 
 
 Le reranking se fait par page. Pour MPIO, la page 9 peut passer avant la page 3, alors que la définition est page 3 et que la page 9 contient surtout un index. Un reranking par passage serait plus fin.
 
-L'agent et MCP sont démontrés dans le terminal. Ils ne sont pas encore branchés dans Streamlit. FastAPI, le bot Telegram ou Discord, le fine-tuning du reranker et l'évaluation complète restent à faire.
+L'agent utilise Mistral pour choisir ses outils. Qwen2.5-VL reste dans l'onglet RAG pour la génération multimodale. FastAPI, le bot Telegram ou Discord, le fine-tuning du reranker et l'évaluation complète restent à faire.
