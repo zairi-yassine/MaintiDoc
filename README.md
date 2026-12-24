@@ -77,6 +77,31 @@ uv run python demo_agent.py --skip-index
 
 `--skip-index` réutilise les index Qdrant déjà créés. Sans cette option, la démo vérifie et crée les index si besoin.
 
+## Lancer le bot Telegram
+
+Je crée un bot avec BotFather, puis je copie `.env.example` en `.env` local et je remplis :
+
+```text
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_ALLOWED_USER_IDS=
+```
+
+Le vrai token reste dans `.env`, hors Git. Si mon identifiant n'est pas encore autorisé, `/start` me l'affiche pour que je l'ajoute à `TELEGRAM_ALLOWED_USER_IDS`.
+
+Terminal 1 :
+
+```powershell
+uv run python -m maintidoc.mcp_server
+```
+
+Terminal 2 :
+
+```powershell
+uv run python -m maintidoc.telegram_bot
+```
+
+Je peux ensuite envoyer une question au bot. Il consulte le manuel, l'historique et les tickets via l'agent, puis affiche les boutons **Approuver** et **Refuser** avant la création du ticket.
+
 ## Tests que j'utilise
 
 Voyant orange :
@@ -103,4 +128,4 @@ La validation des citations est structurelle : je vérifie que l'identifiant et 
 
 Le reranking se fait par page. Pour MPIO, la page 9 peut passer avant la page 3, alors que la définition est page 3 et que la page 9 contient surtout un index. Un reranking par passage serait plus fin.
 
-L'agent utilise Mistral pour choisir ses outils. Qwen2.5-VL reste dans l'onglet RAG pour la génération multimodale. FastAPI, le bot Telegram ou Discord, le fine-tuning du reranker et l'évaluation complète restent à faire.
+L'agent utilise Mistral pour choisir ses outils. Qwen2.5-VL reste dans l'onglet RAG pour la génération multimodale. FastAPI, la photo Telegram, le fine-tuning du reranker et l'évaluation complète restent à faire.
