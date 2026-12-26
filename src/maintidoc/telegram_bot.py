@@ -117,8 +117,9 @@ async def ask_agent(message: Message) -> None:
     question = (message.text or "").strip()
     prompt = (
         f"{question}\n"
-        "Appelle search_maintidoc, get_equipment_history, get_open_tickets "
-        "et create_ticket. Pour create_ticket, mets approval_token à une chaîne vide."
+        "Appelle search_maintidoc, get_equipment_history et get_open_tickets. "
+        "Appelle create_ticket seulement si la demande décrit un incident ou demande "
+        "explicitement un ticket. Pour create_ticket, mets approval_token à une chaîne vide."
     )
     thread_id = f"telegram-{message.chat.id}-{uuid.uuid4().hex[:8]}"
     await message.answer("Je consulte le manuel, l'historique et les tickets…")

@@ -161,7 +161,8 @@ def build_agent(model_name: str, tools, checkpointer=None):
             wanted.append("get_equipment_history")
         if "get_open_tickets" in text or "tickets ouverts" in text:
             wanted.append("get_open_tickets")
-        if "create_ticket" in text or "prépare un ticket" in text or "prepare un ticket" in text:
+        incident = any(word in text for word in ("voyant", "alerte", "panne", "incident"))
+        if "create_ticket" in text or (incident and ("prépare un ticket" in text or "prepare un ticket" in text)):
             wanted.append("create_ticket")
 
         calls = []
@@ -169,10 +170,19 @@ def build_agent(model_name: str, tools, checkpointer=None):
             if name in done or name not in tool_names:
                 continue
             if name == "search_maintidoc":
-                args = {
-                    "question": "Que signifie le voyant orange sur SAN-LAB-2000 ?",
-                    "visual_query": "orange warning LED storage array front panel",
-                }
+                if "mpio" in text:
+                    args = {
+                        "question": "Que veut dire MPIO dans l'architecture SAN ?",
+                        "visual_query": "SAN architecture MPID diagram",
+                    }
+                elif "voyant orange" in text:
+                    args = {
+                        "question": "Que signifie le voyant orange sur SAN-LAB-2000 ?",
+                        "visual_query": "orange warning LED storage array front panel",
+                    }
+                else:
+                    question = human.content.splitlines()[0].strip()
+                    args = {"question": question, "visual_query": question}
             elif name == "create_ticket":
                 args = {
                     "equipment_id": equipment_id,
@@ -225,9 +235,18 @@ def build_agent(model_name: str, tools, checkpointer=None):
         if isinstance(search, dict):
             pages = ", ".join(str(item["page"]) for item in search.get("pages", []))
             lines.append(f"Manuel : pages {pages}.")
-            lines.append(
-                "Le voyant orange seul ne donne pas la cause ; il faut le code d'alarme (P05-TEXT, page 5)."
+            evidence = search.get("evidence", [])
+            if evidence:
+                first = evidence[0]
+                excerpt = " ".join(str(first.get("text", "")).split())[:350]
+                lines.append(f"Preuve {first.get('id', '')} page {first.get('page', '')} : {excerpt}")
+            human_text = " ".join(
+                str(m.content).lower() for m in state["messages"] if isinstance(m, HumanMessage)
             )
+            if "voyant orange" in human_text:
+                lines.append(
+                    "Le voyant orange seul ne donne pas la cause ; il faut le code d'alarme (P05-TEXT, page 5)."
+                )
         history = results.get("get_equipment_history")
         if isinstance(history, dict):
             events = "; ".join(
