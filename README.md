@@ -24,6 +24,12 @@ et préparer un ticket sans perdre le contrôle humain.
 
 ---
 
+## Aperçu
+
+![Interface Streamlit MaintiDoc — Agent maintenance](docs/assets/streamlit-agent.png)
+
+![Infographie MaintiDoc](docs/assets/infographie-maintidoc.png)
+
 ## Le problème
 
 Un technicien SAN ne cherche pas seulement une réponse. Il doit savoir **d'où vient l'information**, vérifier la page du manuel et décider si une action est nécessaire.
@@ -65,12 +71,6 @@ Question du technicien
 | Interfaces | Streamlit et bot Telegram connectés au même service agent |
 
 ## Architecture
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/architecture-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/architecture-light.svg">
-  <img alt="Architecture MaintiDoc" src="docs/architecture-light.svg" width="100%">
-</picture>
 
 Version interactive : [ouvrir le diagramme Archify](https://zairi-yassine.github.io/MaintiDoc/architecture-archify.html).
 
