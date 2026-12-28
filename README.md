@@ -15,7 +15,7 @@ et préparer un ticket sans perdre le contrôle humain.
 ![Streamlit](https://img.shields.io/badge/Streamlit-Interface-FF4B4B?logo=streamlit&logoColor=white)
 ![Telegram](https://img.shields.io/badge/Telegram-Bot-26A5E4?logo=telegram&logoColor=white)
 
-**[Architecture interactive](docs/architecture-archify.html)** ·
+**[Architecture interactive](https://zairi-yassine.github.io/MaintiDoc/architecture-archify.html)** ·
 **[Résultats vérifiés](#résultats-vérifiés)** ·
 **[Lancer le projet](#lancer-la-démo-streamlit)** ·
 **[Limites](#sécurité-et-limites)**
@@ -72,7 +72,7 @@ Question du technicien
   <img alt="Architecture MaintiDoc" src="docs/architecture-light.svg" width="100%">
 </picture>
 
-Version interactive : [ouvrir le diagramme Archify](docs/architecture-archify.html).
+Version interactive : [ouvrir le diagramme Archify](https://zairi-yassine.github.io/MaintiDoc/architecture-archify.html).
 
 ```text
 Technicien
