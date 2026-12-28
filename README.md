@@ -18,7 +18,7 @@
 
 </div> 
 
-![MaintiDoc dans Streamlit](docs/assets/streamlit-agent.png)
+![MaintiDoc dans Streamlit](docs/assets/streamlit-agent-v2.png)
 
 > Le technicien pose sa question. MaintiDoc cherche dans le manuel, consulte l'historique et les tickets, puis propose une action. Rien n'est créé sans son accord.
 
@@ -44,7 +44,7 @@ Le même agent répond dans **Streamlit** et dans **Telegram**. Dans les deux ca
 
 ## Vue d'ensemble
 
-![Infographie MaintiDoc](docs/assets/infographie-maintidoc.png)
+![Infographie MaintiDoc](docs/assets/infographie-maintidoc-v2.png)
 
 ## Comment ça marche
 
