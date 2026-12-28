@@ -44,7 +44,9 @@ Le même agent répond dans **Streamlit** et dans **Telegram**. Dans les deux ca
 
 ## Vue d'ensemble
 
-![Infographie MaintiDoc](docs/assets/infographie-maintidoc-v2.png)
+<p align="center">
+  <img src="docs/assets/infographie-maintidoc-v2.png" alt="Infographie MaintiDoc" width="640">
+</p>
 
 ## Comment ça marche
 
