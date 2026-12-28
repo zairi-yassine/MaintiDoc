@@ -16,7 +16,7 @@
 
 ### [Ouvrir l'architecture interactive](https://zairi-yassine.github.io/MaintiDoc/architecture-archify.html)
 
-</div>
+</div> 
 
 ![MaintiDoc dans Streamlit](docs/assets/streamlit-agent.png)
 
