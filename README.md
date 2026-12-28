@@ -66,7 +66,13 @@ Question du technicien
 
 ## Architecture
 
-L'architecture complète est disponible en version interactive : [ouvrir le diagramme Archify](docs/architecture-archify.html).
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/architecture-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/architecture-light.svg">
+  <img alt="Architecture MaintiDoc" src="docs/architecture-light.svg" width="100%">
+</picture>
+
+Version interactive : [ouvrir le diagramme Archify](docs/architecture-archify.html).
 
 ```text
 Technicien
