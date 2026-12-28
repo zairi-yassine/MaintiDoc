@@ -2,148 +2,153 @@
 
 # MaintiDoc
 
-### Assistant documentaire et agentique pour la maintenance SAN
+### Le manuel SAN, les preuves et l'historique. Dans une seule interface.
 
-Retrouver la bonne page du manuel, comprendre la preuve, consulter l'historique
-et préparer un ticket sans perdre le contrôle humain.
+**RAG multimodal + agent LangGraph + MCP**, avec approbation humaine avant chaque ticket.
 
-![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)
-![LangChain](https://img.shields.io/badge/LangChain-RAG-1C3C3C)
-![LangGraph](https://img.shields.io/badge/LangGraph-Agent-FF6B35)
-![Qdrant](https://img.shields.io/badge/Qdrant-Vector%20Search-DC244C)
-![MCP](https://img.shields.io/badge/MCP-Official%20Server-5B5BD6)
-![Streamlit](https://img.shields.io/badge/Streamlit-Interface-FF4B4B?logo=streamlit&logoColor=white)
-![Telegram](https://img.shields.io/badge/Telegram-Bot-26A5E4?logo=telegram&logoColor=white)
+[![Python](https://img.shields.io/badge/Python-3.13-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
+[![LangChain](https://img.shields.io/badge/LangChain-RAG-1C3C3C?style=for-the-badge)](https://www.langchain.com/)
+[![LangGraph](https://img.shields.io/badge/LangGraph-Agent-FF6B35?style=for-the-badge)](https://www.langchain.com/langgraph)
+[![Qdrant](https://img.shields.io/badge/Qdrant-Vector_Search-DC244C?style=for-the-badge)](https://qdrant.tech/)
+[![MCP](https://img.shields.io/badge/MCP-Official_Server-5B5BD6?style=for-the-badge)](https://modelcontextprotocol.io/)
+[![Streamlit](https://img.shields.io/badge/Streamlit-UI-FF4B4B?style=for-the-badge&logo=streamlit&logoColor=white)](https://streamlit.io/)
+[![Telegram](https://img.shields.io/badge/Telegram-Bot-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)](https://telegram.org/)
 
-**[Architecture interactive](https://zairi-yassine.github.io/MaintiDoc/architecture-archify.html)** ·
-**[Résultats vérifiés](#résultats-vérifiés)** ·
-**[Lancer le projet](#lancer-la-démo-streamlit)** ·
-**[Limites](#sécurité-et-limites)**
+### [Ouvrir l'architecture interactive](https://zairi-yassine.github.io/MaintiDoc/architecture-archify.html)
 
 </div>
 
----
+![MaintiDoc dans Streamlit](docs/assets/streamlit-agent.png)
 
-## Aperçu
+> Le technicien pose sa question. MaintiDoc cherche dans le manuel, consulte l'historique et les tickets, puis propose une action. Rien n'est créé sans son accord.
 
-![Interface Streamlit MaintiDoc — Agent maintenance](docs/assets/streamlit-agent.png)
+| Chercher | Prouver | Agir |
+|---|---|---|
+| Texte du manuel avec BGE-M3, schémas avec CLIP | Pages, extraits et identifiants de citation visibles | Ticket proposé, puis **Approuver** ou **Refuser** |
+| Fusion RRF par page et reranker cross-encoder | Réponse Qwen2.5-VL structurée avec Pydantic | Jeton lié au contenu exact et création idempotente |
+
+## Le scénario
+
+```text
+« Le voyant orange est allumé sur SAN-LAB-2000. »
+
+1. search_maintidoc retrouve les pages utiles du manuel.
+2. get_equipment_history consulte les interventions passées.
+3. get_open_tickets vérifie si le problème est déjà suivi.
+4. L'agent propose un ticket.
+5. Le technicien approuve ou refuse.
+6. create_ticket ne s'exécute qu'après cette décision.
+```
+
+Le même agent répond dans **Streamlit** et dans **Telegram**. Dans les deux cas, l'humain garde le dernier mot.
+
+## Vue d'ensemble
 
 ![Infographie MaintiDoc](docs/assets/infographie-maintidoc.png)
 
-## Le problème
+## Comment ça marche
 
-Un technicien SAN ne cherche pas seulement une réponse. Il doit savoir **d'où vient l'information**, vérifier la page du manuel et décider si une action est nécessaire.
+### 1. Retrouver les bonnes pages
 
-MaintiDoc sépare donc trois responsabilités :
-
-1. **Chercher** dans le texte et les schémas du manuel.
-2. **Montrer les preuves** avant de générer une réponse.
-3. **Agir seulement après approbation humaine** lorsqu'un ticket doit être créé.
-
-Le projet ne pilote pas le matériel et ne remplace pas le diagnostic d'un technicien qualifié.
-
-## Parcours utilisateur
+Je transforme le PDF en documents LangChain. Le texte et les tableaux sont indexés avec **BGE-M3**. Les schémas passent par **CLIP**. Les deux recherches vivent dans des collections Qdrant séparées, puis je fusionne leurs résultats par page avec **RRF**. Un reranker cross-encoder remet ensuite les pages candidates dans le bon ordre.
 
 ```text
-Question du technicien
-        │
-        ├── Onglet RAG documentaire
-        │   └── pages trouvées → preuves → réponse Qwen citée
-        │
-        └── Onglet Agent maintenance / Telegram
-            └── manuel + historique + tickets ouverts
-                └── proposition de ticket
-                    └── Approuver ou Refuser
+PDF → Document → splitter → BGE-M3 + CLIP → Qdrant
+    → retrievers → RRF par page → reranker → preuves citées
 ```
 
-## Ce que le projet démontre
+### 2. Répondre avec des preuves
 
-| Capacité | Implémentation |
+Dans l'onglet **RAG documentaire**, les pages trouvées s'affichent avant la génération. Qwen2.5-VL reçoit ensuite la question, les extraits et les images sélectionnées. Sa réponse suit un schéma Pydantic et chaque citation est contrôlée contre les preuves réellement récupérées.
+
+### 3. Passer du RAG à l'agent
+
+J'expose la recherche comme outil LangChain :
+
+```python
+@tool
+def search_maintidoc(question: str, visual_query: str) -> str:
+    ...
+```
+
+Mistral choisit les outils avec `bind_tools`. LangGraph orchestre la boucle avec `tools_condition`, `ToolNode`, une mémoire `InMemorySaver` et un interrupt d'approbation humaine.
+
+### 4. Brancher l'historique et les tickets avec MCP
+
+Le serveur utilise `MCPServer` officiel, sans FastMCP. Le client passe par `ClientSession` et `streamable_http_client`.
+
+| Outil MCP | Rôle |
 |---|---|
-| RAG multimodal | LangChain, BGE-M3 pour le texte, CLIP pour les images |
-| Recherche vectorielle | Qdrant, collections texte et images séparées |
-| Classement | Fusion RRF par page, puis reranker cross-encoder |
-| Génération citée | Qwen2.5-VL via Ollama, sortie Pydantic, contrôle des citations |
-| Orchestration | LangGraph pour la recherche, la génération et l'agent |
-| Agent outillé | Mistral, `bind_tools`, `tools_condition`, `ToolNode` |
-| Intégration externe | Serveur MCP officiel avec `MCPServer`, sans FastMCP |
-| Sécurité d'action | Interrupt LangGraph, approbation humaine, jeton lié au contenu |
-| Interfaces | Streamlit et bot Telegram connectés au même service agent |
+| `get_equipment_history` | Lire l'historique de l'équipement |
+| `get_open_tickets` | Lire les tickets encore ouverts |
+| `create_ticket` | Créer un ticket après approbation |
 
-## Architecture
-
-Version interactive : [ouvrir le diagramme Archify](https://zairi-yassine.github.io/MaintiDoc/architecture-archify.html).
-
-```text
-Technicien
-├── Streamlit — RAG documentaire
-│   ├── recherche texte BGE-M3
-│   ├── recherche image CLIP
-│   ├── fusion RRF par page
-│   ├── reranker cross-encoder
-│   ├── preuves citées
-│   └── génération Qwen2.5-VL structurée avec Pydantic
-│
-├── Streamlit — Agent maintenance
-└── Telegram — question et boutons Approuver / Refuser
-    └── Agent LangGraph avec Mistral
-        ├── @tool search_maintidoc
-        ├── get_equipment_history via MCP
-        ├── get_open_tickets via MCP
-        └── create_ticket via MCP, après approbation humaine
-```
-
-La chaîne RAG suit ce parcours :
-
-```text
-PDF
-→ Document LangChain
-→ RecursiveCharacterTextSplitter
-→ BGE-M3 pour le texte, CLIP pour les images
-→ QdrantVectorStore
-→ retrievers texte et image
-→ fusion RRF par page
-→ reranker cross-encoder
-→ preuves avec identifiants et pages
-→ ChatPromptTemplate + ChatOllama Qwen2.5-VL
-→ réponse Pydantic et contrôle des citations
-```
-
-LangGraph organise la recherche et la génération dans `src/maintidoc/graph.py`. Dans l'onglet **RAG documentaire**, je montre d'abord les pages trouvées, puis je génère la réponse avec Qwen. Comme ça, on voit les preuves avant de lire la réponse du modèle.
-
-L'agent se trouve dans `src/maintidoc/agent.py`. Il appelle le RAG comme outil avec `@tool search_maintidoc`. Pour l'historique et les tickets, il passe par un serveur MCP officiel construit avec `MCPServer`, pas FastMCP. Le client utilise `ClientSession` et `streamable_http_client`.
-
-Les outils MCP sont :
-
-- `get_equipment_history`
-- `get_open_tickets`
-- `create_ticket`
-
-Les données MCP sont simulées et marquées `simulated: true`. Un ticket n'est créé qu'après approbation humaine. Le jeton d'approbation est lié au contenu exact du ticket. Si le contenu change, le jeton n'est plus valable. Si la même création approuvée est répétée, le serveur retourne le même ticket au lieu d'en créer un deuxième.
+Les données de démonstration sont simulées et marquées `simulated: true`.
 
 ## Résultats vérifiés
 
-Voyant orange :
+| Test | Résultat |
+|---|---|
+| Voyant orange sur SAN-LAB 2000 | Pages **5, 2, 7**, sources texte et visuelles |
+| Définition de MPIO | Pages **9, 3, 1** |
+| Parcours Streamlit | Manuel, historique, tickets, approbation, création simulée |
+| Parcours Telegram | Même flux, avec boutons **Approuver / Refuser** |
+| Répétition d'une création approuvée | Même ticket retourné, pas de doublon |
 
-```text
-Question : Que signifie le voyant orange sur le SAN-LAB 2000 ?
-Recherche visuelle : orange warning LED storage array front panel
-Pages obtenues : 5, 2, 7
+La requête visuelle du test MPIO garde volontairement `MPID`, parce que c'est l'entrée exacte de ma régression.
+
+## Stack
+
+| Partie | Choix |
+|---|---|
+| Interface | Streamlit, Telegram avec aiogram |
+| RAG | LangChain, BGE-M3, CLIP, Qdrant |
+| Classement | RRF par page, reranker cross-encoder |
+| Génération | Qwen2.5-VL via Ollama, Pydantic |
+| Agent | LangGraph, Mistral, `bind_tools`, `ToolNode` |
+| Outils externes | MCP officiel, `MCPServer`, `ClientSession` |
+| Sécurité d'action | Interrupt, approbation humaine, jeton HMAC, idempotence |
+
+## Lancer MaintiDoc
+
+Il faut Docker, Ollama et `uv`. Le manuel PDF de démonstration reste local, à la racine du projet.
+
+```powershell
+docker compose up -d
+uv sync
+ollama pull hf.co/ggml-org/Qwen2.5-VL-7B-Instruct-GGUF:Q4_K_M
+ollama pull mistral
+uv run streamlit run app.py
 ```
 
-MPIO :
+Pour l'agent, je lance aussi le serveur MCP dans un deuxième terminal :
 
-```text
-Question : Que veut dire MPIO dans l'architecture SAN ?
-Recherche visuelle : SAN architecture MPID diagram
-Pages obtenues : 9, 3, 1
+```powershell
+uv run python -m maintidoc.mcp_server
 ```
 
-La recherche visuelle MPIO garde `MPID` parce que c'est la valeur exacte de mon test de régression.
+<details>
+<summary><strong>Démo terminal et bot Telegram</strong></summary>
 
-J'ai aussi vérifié le parcours complet dans Streamlit et Telegram : recherche dans le manuel, historique MCP simulé, ticket ouvert simulé, approbation humaine, puis création d'un ticket simulé.
+Démo agent dans le terminal :
 
-## Structure du projet
+```powershell
+uv run python demo_agent.py --skip-index
+```
+
+Bot Telegram :
+
+```powershell
+# Copier .env.example en .env, puis remplir le token et les IDs autorisés.
+uv run python -m maintidoc.telegram_bot
+```
+
+Le token reste dans `.env`, hors Git. Les utilisateurs non autorisés sont refusés.
+
+</details>
+
+<details>
+<summary><strong>Structure du projet</strong></summary>
 
 ```text
 app.py                         Interface Streamlit
@@ -154,90 +159,23 @@ src/maintidoc/vectorstores.py  Qdrant, indexation et retrievers
 src/maintidoc/retrieval.py     Fusion RRF et reranking
 src/maintidoc/evidence.py      Construction des preuves
 src/maintidoc/generation.py    Prompt, Qwen2.5-VL, Pydantic et citations
-src/maintidoc/graph.py         Graphes LangGraph de recherche et génération
+src/maintidoc/graph.py         Graphes de recherche et de génération
 src/maintidoc/tools.py         Outil search_maintidoc
 src/maintidoc/agent.py         Agent LangGraph et approbation humaine
 src/maintidoc/mcp_server.py    Serveur MCP officiel
 src/maintidoc/mcp_client.py    Client MCP officiel
 src/maintidoc/agent_service.py Pont entre les interfaces et l'agent
-src/maintidoc/telegram_bot.py  Bot Telegram avec aiogram
+src/maintidoc/telegram_bot.py  Bot Telegram
 ```
 
-## Lancer la démo Streamlit
+</details>
 
-Il faut Docker, Ollama et `uv`.
+## Limites assumées
 
-```powershell
-docker compose up -d
-uv sync
-ollama pull hf.co/ggml-org/Qwen2.5-VL-7B-Instruct-GGUF:Q4_K_M
-uv run streamlit run app.py
-```
+- Les données MCP sont simulées.
+- La validation des citations vérifie l'existence de la preuve, pas encore le soutien sémantique de chaque phrase.
+- Le reranking travaille par page. Un reranking par passage serait plus fin.
+- La mémoire de l'agent vit en RAM avec `InMemorySaver`.
+- FastAPI, la photo Telegram, le fine-tuning du reranker et l'évaluation complète restent à faire.
 
-Je place le manuel PDF à la racine du projet avant de lancer la recherche.
-
-## Lancer l'agent dans Streamlit
-
-L'agent utilise Mistral, car le modèle Qwen2.5-VL installé dans Ollama n'a pas la capacité `tools`. Qwen reste utilisé pour la génération multimodale dans Streamlit.
-
-```powershell
-ollama pull mistral
-```
-
-Terminal 1 :
-
-```powershell
-uv run python -m maintidoc.mcp_server
-```
-
-Terminal 2 :
-
-```powershell
-uv run streamlit run app.py
-```
-
-J'ouvre ensuite l'onglet **Agent maintenance**, je lance l'agent, puis j'approuve ou je refuse le ticket proposé. Le service `src/maintidoc/agent_service.py` relie Streamlit au graphe agent et reprend le graphe après ma décision.
-
-Je garde aussi une démo terminal :
-
-```powershell
-uv run python demo_agent.py --skip-index
-```
-
-`--skip-index` réutilise les index Qdrant déjà créés. Sans cette option, la démo vérifie et crée les index si besoin.
-
-## Lancer le bot Telegram
-
-Je crée un bot avec BotFather, puis je copie `.env.example` en `.env` local et je remplis :
-
-```text
-TELEGRAM_BOT_TOKEN=
-TELEGRAM_ALLOWED_USER_IDS=
-```
-
-Le vrai token reste dans `.env`, hors Git. Si mon identifiant n'est pas encore autorisé, `/start` me l'affiche pour que je l'ajoute à `TELEGRAM_ALLOWED_USER_IDS`.
-
-Terminal 1 :
-
-```powershell
-uv run python -m maintidoc.mcp_server
-```
-
-Terminal 2 :
-
-```powershell
-uv run python -m maintidoc.telegram_bot
-```
-
-Je peux ensuite envoyer une question au bot. Il consulte le manuel, l'historique et les tickets via l'agent, puis affiche les boutons **Approuver** et **Refuser** avant la création du ticket.
-
-## Sécurité et limites
-
-La validation des citations est structurelle : je vérifie que l'identifiant et la page existent dans les preuves. Elle ne prouve pas que chaque citation soutient vraiment chaque phrase.
-
-Le reranking se fait par page. Pour MPIO, la page 9 peut passer avant la page 3, alors que la définition est page 3 et que la page 9 contient surtout un index. Un reranking par passage serait plus fin.
-
-La mémoire de l'agent utilise `InMemorySaver`. Elle conserve la conversation pendant la session, mais elle disparaît après redémarrage.
-
-FastAPI, la photo Telegram, le fine-tuning du reranker et l'évaluation complète restent à faire.
-
+MaintiDoc ne pilote pas le matériel et ne remplace pas le diagnostic d'un technicien qualifié. Il lui donne les bonnes pages, le contexte et une action à valider.
